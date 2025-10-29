@@ -1,0 +1,135 @@
+const express = require('express');
+const mongoose = require('mongoose');
+
+const CategorySchema = new mongoose.Schema({
+  name: { type: String, required: true, index: true },
+  slug: { type: String, required: true, unique: true, index: true },
+  parent: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', default: null },
+  ancestors: [{ type: mongoose.Schema.Types.ObjectId, ref: 'Category' }],
+  metadata: { description: String, image: String },
+  isActive: { type: Boolean, default: true }
+}, { timestamps: true });
+
+const Category = mongoose.model('Category', CategorySchema);
+
+const PriceSchema = new mongoose.Schema({
+  currency: { type: String, required: true },
+  amount: { type: Number, required: true },
+  onSale: { type: Boolean, default: false },
+  saleAmount: { type: Number }
+}, { _id: false });
+
+const ImageSchema = new mongoose.Schema({
+  url: { type: String, required: true },
+  alt: { type: String }
+}, { _id: false });
+
+const VariantSchema = new mongoose.Schema({
+  sku: { type: String, required: true, unique: true },
+  attributes: { color: String, size: String, material: String },
+  price: PriceSchema,
+  stock: { quantity: { type: Number, default: 0 }, inStock: { type: Boolean, default: true } },
+  images: [ImageSchema]
+}, { _id: false });
+
+const ReviewSchema = new mongoose.Schema({
+  user: { type: String, required: true },
+  rating: { type: Number, min: 1, max: 5 },
+  comment: String,
+  createdAt: { type: Date, default: Date.now }
+}, { _id: false });
+
+const ProductSchema = new mongoose.Schema({
+  title: { type: String, required: true, index: true },
+  slug: { type: String, required: true, unique: true },
+  description: String,
+  category: { type: mongoose.Schema.Types.ObjectId, ref: 'Category', required: true },
+  brand: String,
+  variants: [VariantSchema],
+  images: [ImageSchema],
+  tags: [String],
+  reviews: [ReviewSchema],
+  averageRating: { type: Number, default: 0 },
+  isActive: { type: Boolean, default: true }
+}, { timestamps: true });
+
+ProductSchema.index({ title: 'text', brand: 'text', tags: 'text' });
+ProductSchema.index({ category: 1 });
+
+const Product = mongoose.model('Product', ProductSchema);
+
+const app = express();
+app.use(express.json());
+
+mongoose.connect('mongodb://localhost:27017/ecommerce_catalog');
+
+app.post('/seed', async (req, res) => {
+  await Category.deleteMany();
+  await Product.deleteMany();
+
+  const electronics = await Category.create({ name: 'Electronics', slug: 'electronics' });
+  const mobiles = await Category.create({ name: 'Mobiles', slug: 'mobiles', parent: electronics._id, ancestors: [electronics._id] });
+
+  const product = await Product.create({
+    title: 'iPhone 15 Pro',
+    slug: 'iphone-15-pro',
+    description: 'Flagship Apple smartphone',
+    category: mobiles._id,
+    brand: 'Apple',
+    variants: [
+      { sku: 'IPH15P-BLK-128', attributes: { color: 'Black', size: '128GB' }, price: { currency: 'USD', amount: 999 }, stock: { quantity: 10 } },
+      { sku: 'IPH15P-SLV-256', attributes: { color: 'Silver', size: '256GB' }, price: { currency: 'USD', amount: 1199 }, stock: { quantity: 8 } }
+    ],
+    images: [
+      { url: 'https://example.com/iphone15pro-black.jpg', alt: 'Black iPhone 15 Pro' },
+      { url: 'https://example.com/iphone15pro-silver.jpg', alt: 'Silver iPhone 15 Pro' }
+    ],
+    tags: ['smartphone', 'apple', 'ios']
+  });
+
+  res.json({ message: 'Seeded successfully' });
+});
+
+app.get('/categories', async (req, res) => {
+  const categories = await Category.find();
+  res.json(categories);
+});
+
+app.post('/categories', async (req, res) => {
+  const category = await Category.create(req.body);
+  res.json(category);
+});
+
+app.get('/products', async (req, res) => {
+  const { q, category, page = 1, limit = 10 } = req.query;
+  const filter = {};
+  if (category) filter.category = category;
+  if (q) filter.$text = { $search: q };
+  const products = await Product.find(filter)
+    .skip((page - 1) * limit)
+    .limit(Number(limit))
+    .populate('category');
+  res.json(products);
+});
+
+app.get('/products/:id', async (req, res) => {
+  const product = await Product.findById(req.params.id).populate('category');
+  res.json(product);
+});
+
+app.post('/products', async (req, res) => {
+  const product = await Product.create(req.body);
+  res.json(product);
+});
+
+app.put('/products/:id', async (req, res) => {
+  const product = await Product.findByIdAndUpdate(req.params.id, req.body, { new: true });
+  res.json(product);
+});
+
+app.delete('/products/:id', async (req, res) => {
+  await Product.findByIdAndDelete(req.params.id);
+  res.json({ message: 'Deleted' });
+});
+
+app.listen(3000, () => console.log('Server running on http://localhost:3000'));
